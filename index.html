@@ -1,0 +1,450 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>法律討論会 採点システム - Cloud</title>
+    <style>
+        :root {
+            --primary: #2c3e50;
+            --accent: #3498db;
+            --success: #27ae60;
+            --danger: #e74c3c;
+            --light: #f8f9fa;
+            --text: #333;
+        }
+
+        body {
+            font-family: 'Helvetica Neue', Arial, sans-serif;
+            margin: 0;
+            background-color: var(--light);
+            color: var(--text);
+            line-height: 1.6;
+        }
+
+        header {
+            background: var(--primary);
+            color: white;
+            padding: 1rem;
+            text-align: center;
+        }
+
+        nav {
+            display: flex;
+            justify-content: center;
+            flex-wrap: wrap;
+            gap: 10px;
+            padding: 1rem;
+            background: #fff;
+            border-bottom: 1px solid #ddd;
+        }
+
+        .container {
+            max-width: 1000px;
+            margin: 20px auto;
+            padding: 20px;
+            background: white;
+            border-radius: 8px;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.05);
+        }
+
+        .cloud-status {
+            text-align: right;
+            font-size: 0.8rem;
+            margin-bottom: 10px;
+            color: #666;
+        }
+
+        button {
+            cursor: pointer;
+            border: none;
+            border-radius: 4px;
+            padding: 8px 16px;
+            transition: 0.3s;
+            background: var(--accent);
+            color: white;
+        }
+
+        button:hover { opacity: 0.8; }
+        button:disabled { background: #ccc; cursor: not-allowed; }
+
+        .btn-small { padding: 5px 10px; font-size: 0.8rem; }
+        .btn-jump { background: #eee; color: #333; margin-right: 2px; }
+        .btn-danger { background: var(--danger); }
+        .btn-save { background: var(--success); }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            margin: 20px 0;
+        }
+
+        th, td {
+            border: 1px solid #eee;
+            padding: 12px;
+            text-align: center;
+        }
+
+        th { background: var(--light); }
+
+        .score-input {
+            width: 50px;
+            padding: 5px;
+            text-align: center;
+            font-size: 1.1rem;
+        }
+
+        #award-screen {
+            position: fixed;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0,0,0,0.95);
+            color: gold;
+            display: none;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            z-index: 1000;
+            text-align: center;
+        }
+
+        .award-title { font-size: 2rem; margin-bottom: 1rem; color: #fff; }
+        .award-team { font-size: 5rem; font-weight: bold; transform: scale(0.5); opacity: 0; transition: 1s all; }
+        .award-team.show { transform: scale(1); opacity: 1; }
+
+        .hidden { display: none; }
+        .rank-badge {
+            background: gold;
+            color: #000;
+            padding: 2px 8px;
+            border-radius: 10px;
+            font-weight: bold;
+            font-size: 0.8rem;
+        }
+
+        #loading-overlay {
+            position: fixed;
+            top:0; left:0; width:100%; height:100%;
+            background: rgba(255,255,255,0.7);
+            display: none;
+            justify-content: center;
+            align-items: center;
+            z-index: 2000;
+        }
+    </style>
+</head>
+<body>
+
+<div id="loading-overlay">通信中...</div>
+
+<header>
+    <h1>法律討論会 採点システム</h1>
+</header>
+
+<nav id="main-nav">
+    <button onclick="showView('setup')">設定</button>
+    <div id="judge-nav-buttons" style="display:inline;"></div>
+    <button onclick="showView('summary')">集計・減点</button>
+    <button onclick="showView('details')">詳細表</button>
+    <button onclick="startAwards()" style="background: var(--success);">順位発表</button>
+    <div style="margin-left:auto; display: flex; gap: 5px;">
+        <button class="btn-save" onclick="saveToCloud()">クラウド保存</button>
+        <button onclick="loadFromCloud()">読込</button>
+    </div>
+</nav>
+
+<div class="container">
+    <div id="cloud-info" class="cloud-status">スプレッドシート未連携</div>
+
+    <!-- Setup View -->
+    <section id="view-setup" class="view">
+        <h2>1. 審査員設定</h2>
+        <div id="judge-config-list"></div>
+        <button onclick="addJudge()" style="margin-top:10px;">+ 審査員を追加</button>
+        
+        <div style="margin-top: 30px; border-top: 1px solid #ddd; padding-top: 20px;">
+            <h3>スプレッドシート連携設定</h3>
+            <p><small>GASでデプロイしたウェブアプリURLを入力してください</small></p>
+            <input type="password" id="gas-url" placeholder="https://script.google.com/macros/s/.../exec" style="width: 80%; padding: 8px;">
+            <button onclick="saveGasUrl()">URL保存</button>
+        </div>
+    </section>
+
+    <!-- Judge Scoring View -->
+    <section id="view-judge" class="view hidden">
+        <h2 id="current-judge-name-display">審査員: </h2>
+        <table>
+            <thead>
+                <tr>
+                    <th>組</th>
+                    <th>立論 (50)</th>
+                    <th>質疑 (50)</th>
+                    <th>合計</th>
+                    <th>順位</th>
+                </tr>
+            </thead>
+            <tbody id="judge-scoring-body"></tbody>
+        </table>
+    </section>
+
+    <!-- Summary View -->
+    <section id="view-summary" class="view hidden">
+        <h2>総合集計表</h2>
+        <table>
+            <thead>
+                <tr>
+                    <th>組</th>
+                    <th>審査員合計</th>
+                    <th>時間減点</th>
+                    <th>最終得点</th>
+                    <th>最終順位</th>
+                </tr>
+            </thead>
+            <tbody id="summary-body"></tbody>
+        </table>
+    </section>
+
+    <!-- Details View -->
+    <section id="view-details" class="view hidden">
+        <h2>各審査員の採点詳細</h2>
+        <div id="details-table-container"></div>
+    </section>
+</div>
+
+<div id="award-screen">
+    <div id="award-content">
+        <div class="award-title" id="award-label"></div>
+        <div class="award-team" id="award-team-name"></div>
+    </div>
+    <button onclick="nextAward()" id="award-next-btn" style="margin-top:50px; background:transparent; border:1px solid #fff;">次へ</button>
+</div>
+
+<audio id="se-drumroll" src="https://actions.google.com/sounds/v1/science_fiction/glitch_low_energy.ogg"></audio>
+<audio id="se-fanfare" src="https://actions.google.com/sounds/v1/human_voices/human_applause_moderate.ogg"></audio>
+
+<script>
+    let state = {
+        judges: [
+            { id: 0, name: "審査員1" },
+            { id: 1, name: "審査員2" },
+            { id: 2, name: "審査員3" },
+            { id: 3, name: "審査員4" },
+            { id: 4, name: "審査員5" }
+        ],
+        teams: [1, 2, 3, 4, 5, 6],
+        scores: {},
+        penalties: { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0 }
+    };
+
+    let gasUrl = localStorage.getItem('gas_url') || "";
+
+    function initScores() {
+        state.judges.forEach(j => {
+            if (!state.scores[j.id]) {
+                state.scores[j.id] = {};
+                state.teams.forEach(t => {
+                    state.scores[j.id][t] = { setup: 0, qa: 0 };
+                });
+            }
+        });
+    }
+
+    function saveGasUrl() {
+        gasUrl = document.getElementById('gas-url').value;
+        localStorage.setItem('gas_url', gasUrl);
+        updateCloudStatus();
+    }
+
+    function updateCloudStatus() {
+        const info = document.getElementById('cloud-info');
+        info.innerText = gasUrl ? "クラウド連携：設定済み" : "クラウド連携：未設定（設定画面でURLを入力してください）";
+    }
+
+    async function saveToCloud() {
+        if (!gasUrl) {
+            alert("先に設定画面でスプレッドシート（GAS）のURLを設定してください。");
+            return;
+        }
+        document.getElementById('loading-overlay').style.display = 'flex';
+        try {
+            const response = await fetch(gasUrl, {
+                method: 'POST',
+                mode: 'no-cors', // CORS制約を回避するためにno-corsを使用（GASの仕様）
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(state)
+            });
+            alert("保存リクエストを送信しました。※no-corsモードのため成功確認はスプレッドシート側で直接行ってください。");
+        } catch (e) {
+            alert("保存エラー: " + e.message);
+        }
+        document.getElementById('loading-overlay').style.display = 'none';
+    }
+
+    async function loadFromCloud() {
+        if (!gasUrl) return;
+        document.getElementById('loading-overlay').style.display = 'flex';
+        try {
+            const response = await fetch(gasUrl);
+            const data = await response.json();
+            if (data && data.judges) {
+                state = data;
+                renderSetup();
+                updateNav();
+                alert("データを読み込みました。");
+            }
+        } catch (e) {
+            alert("読込エラー: スプレッドシートが空かURLが正しくありません。");
+        }
+        document.getElementById('loading-overlay').style.display = 'none';
+    }
+
+    function showView(viewId, judgeId = null) {
+        document.querySelectorAll('.view').forEach(v => v.classList.add('hidden'));
+        document.getElementById('view-' + (judgeId !== null ? 'judge' : viewId)).classList.remove('hidden');
+        if (judgeId !== null) renderJudgeScoring(judgeId);
+        if (viewId === 'setup') renderSetup();
+        if (viewId === 'summary') renderSummary();
+        if (viewId === 'details') renderDetails();
+    }
+
+    function renderSetup() {
+        const list = document.getElementById('judge-config-list');
+        list.innerHTML = state.judges.map(j => `
+            <div style="margin-bottom:10px;">
+                <input type="text" value="${j.name}" onchange="updateJudgeName(${j.id}, this.value)" style="padding:5px;">
+                <button class="btn-danger btn-small" onclick="deleteJudge(${j.id})">削除</button>
+            </div>
+        `).join('');
+        document.getElementById('gas-url').value = gasUrl;
+        updateNav();
+        updateCloudStatus();
+    }
+
+    function updateNav() {
+        const container = document.getElementById('judge-nav-buttons');
+        container.innerHTML = state.judges.map(j => `
+            <button onclick="showView('judge', ${j.id})">${j.name}</button>
+        `).join('');
+    }
+
+    function renderJudgeScoring(judgeId) {
+        const judge = state.judges.find(j => j.id === judgeId);
+        document.getElementById('current-judge-name-display').innerText = `審査員: ${judge.name}`;
+        const tbody = document.getElementById('judge-scoring-body');
+        const sortedTeams = [...state.teams].sort((a,b) => {
+            const sumA = state.scores[judgeId][a].setup + state.scores[judgeId][a].qa;
+            const sumB = state.scores[judgeId][b].setup + state.scores[judgeId][b].qa;
+            return sumB - sumA;
+        });
+        tbody.innerHTML = state.teams.map(tId => {
+            const s = state.scores[judgeId][tId];
+            return `
+                <tr>
+                    <td>第 ${tId} 組</td>
+                    <td>
+                        <button class="btn-jump btn-small" onclick="jumpScore(${judgeId}, ${tId}, 'setup', 10)">+10</button>
+                        <button class="btn-jump btn-small" onclick="jumpScore(${judgeId}, ${tId}, 'setup', -10)">-10</button>
+                        <input type="number" class="score-input" value="${s.setup}" onchange="updateScore(${judgeId}, ${tId}, 'setup', this.value)">
+                    </td>
+                    <td>
+                        <button class="btn-jump btn-small" onclick="jumpScore(${judgeId}, ${tId}, 'qa', 10)">+10</button>
+                        <button class="btn-jump btn-small" onclick="jumpScore(${judgeId}, ${tId}, 'qa', -10)">-10</button>
+                        <input type="number" class="score-input" value="${s.qa}" onchange="updateScore(${judgeId}, ${tId}, 'qa', this.value)">
+                    </td>
+                    <td style="font-weight:bold;">${s.setup + s.qa}</td>
+                    <td><span class="rank-badge">${sortedTeams.indexOf(tId) + 1}位</span></td>
+                </tr>
+            `;
+        }).join('');
+    }
+
+    function renderSummary() {
+        const tbody = document.getElementById('summary-body');
+        const results = getFinalResults();
+        tbody.innerHTML = results.map(res => `
+            <tr>
+                <td>第 ${res.teamId} 組</td>
+                <td>${res.judgeTotal}</td>
+                <td><input type="number" class="score-input" value="${state.penalties[res.teamId]}" onchange="updatePenalty(${res.teamId}, this.value)"></td>
+                <td style="font-weight:bold;">${res.finalScore}</td>
+                <td><span class="rank-badge">${res.rank}位</span></td>
+            </tr>
+        `).join('');
+    }
+
+    function renderDetails() {
+        const container = document.getElementById('details-table-container');
+        let html = `<table><thead><tr><th>組</th>`;
+        state.judges.forEach(j => html += `<th>${j.name}</th>`);
+        html += `<th>最終点</th></tr></thead><tbody>`;
+        state.teams.forEach(tId => {
+            html += `<tr><td>第 ${tId} 組</td>`;
+            let total = 0;
+            state.judges.forEach(j => {
+                const s = state.scores[j.id][tId];
+                const sum = s.setup + s.qa;
+                total += sum;
+                html += `<td>${sum}</td>`;
+            });
+            html += `<td style="font-weight:bold;">${total - state.penalties[tId]}</td></tr>`;
+        });
+        container.innerHTML = html + `</tbody></table>`;
+    }
+
+    function updateJudgeName(id, name) { state.judges.find(j => j.id === id).name = name; updateNav(); }
+    function addJudge() {
+        const newId = Date.now();
+        state.judges.push({ id: newId, name: `新審査員` });
+        initScores();
+        renderSetup();
+    }
+    function deleteJudge(id) { state.judges = state.judges.filter(j => j.id !== id); renderSetup(); }
+    function updateScore(jId, tId, type, val) { state.scores[jId][tId][type] = parseInt(val) || 0; renderJudgeScoring(jId); }
+    function jumpScore(jId, tId, type, delta) { updateScore(jId, tId, type, state.scores[jId][tId][type] + delta); }
+    function updatePenalty(tId, val) { state.penalties[tId] = parseInt(val) || 0; renderSummary(); }
+
+    function getFinalResults() {
+        const results = state.teams.map(tId => {
+            let judgeTotal = 0;
+            state.judges.forEach(j => judgeTotal += (state.scores[j.id][tId].setup + state.scores[j.id][tId].qa));
+            return { teamId: tId, judgeTotal, finalScore: judgeTotal - state.penalties[tId] };
+        });
+        results.sort((a, b) => b.finalScore - a.finalScore);
+        results.forEach((r, i) => r.rank = i + 1);
+        return results;
+    }
+
+    let awardStep = 0;
+    let awardList = [];
+    function startAwards() {
+        const res = getFinalResults();
+        awardList = [
+            { label: "第３位", team: `第 ${res[2].teamId} 組` },
+            { label: "準優勝", team: `第 ${res[1].teamId} 組` },
+            { label: "優勝", team: `第 ${res[0].teamId} 組` }
+        ];
+        awardStep = 0;
+        document.getElementById('award-screen').style.display = 'flex';
+        nextAward();
+    }
+    function nextAward() {
+        if (awardStep >= awardList.length) { document.getElementById('award-screen').style.display = 'none'; return; }
+        const data = awardList[awardStep];
+        const labelEl = document.getElementById('award-label');
+        const teamEl = document.getElementById('award-team-name');
+        teamEl.classList.remove('show');
+        labelEl.innerText = data.label;
+        teamEl.innerText = data.team;
+        document.getElementById('se-drumroll').play();
+        setTimeout(() => {
+            teamEl.classList.add('show');
+            document.getElementById('se-fanfare').play();
+            awardStep++;
+        }, 2000);
+    }
+
+    initScores();
+    updateNav();
+    showView('setup');
+</script>
+</body>
+</html>
